@@ -74,31 +74,18 @@ def toggle():
     vim.command(f'echo "TeXicode: rendered ({len(rendered)} chars)"')
 
 def _apply_overlay(bufnr, lnum, start, end, rendered, region_id):
-    """Hide original range with conceal and show rendered text via text property.
-    Note: classic Vim text properties are limited; this is a minimal first version.
-    """
-    # Define property type once
-    vim.command('''
-        if empty(prop_type_get('TeXicodeRender'))
-            call prop_type_add('TeXicodeRender', {
-                \ 'highlight': 'Comment',
-                \ 'override': v:true,
-                \ })
-        endif
-    ''')
+    """Add rendered text as virtual text after the region using text properties."""
+    # Ensure property type exists (single-line commands to avoid escaping issues)
+    vim.command("if empty(prop_type_get('TeXicodeRender')) | call prop_type_add('TeXicodeRender', {'highlight': 'Comment', 'override': v:true}) | endif")
 
-    # For a true in-place replace we would conceal the original and place
-    # virtual text. For the simplest working version we add the rendered
-    # result as virtual text after the region (text_align='after').
-    # Later we can switch to conceal + overlay.
-    vim.command(f'''
-        call prop_add({lnum + 1}, {start + 1}, {{
-            \ 'type': 'TeXicodeRender',
-            \ 'id': {hash(region_id) & 0x7fffffff},
-            \ 'text': ' → {rendered}',
-            \ 'text_align': 'after',
-            \ }})
-    ''')
+    prop_id = hash(region_id) & 0x7fffffff
+    # Escape the rendered text for Vim
+    escaped = rendered.replace('\\', '\\\\').replace('"', '\\"')
+    vim.command(
+        f'call prop_add({lnum + 1}, {start + 1}, '
+        f'{{"type": "TeXicodeRender", "id": {prop_id}, '
+        f'"text": " → {escaped}", "text_align": "after"}})'
+    )
 
 def _remove_overlay(bufnr, region_id, info):
     prop_id = hash(region_id) & 0x7fffffff
