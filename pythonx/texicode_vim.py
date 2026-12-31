@@ -9,7 +9,7 @@ import vim
 
 from texicode.pipeline import render_tex
 
-# bufnr -> {"enabled": bool, "regions": {id: {...}}, "revealed": id|None}
+# bufnr -> {"enabled": bool, "regions": {id: {...}}, "revealed_line": int|None}
 _buffers = {}
 
 _BLOCK = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", re.DOTALL)
@@ -24,7 +24,7 @@ def _buf_state(bufnr):
     return _buffers.setdefault(bufnr, {
         "enabled": False,
         "regions": {},
-        "revealed": None,
+        "revealed_line": None,
     })
 
 
@@ -43,19 +43,17 @@ def _render(tex):
 
 def _scan(bufnr):
     """Find inline and block regions. Blocks win over inlines they overlap."""
-    lines = vim.buffers[bufnr][:]
+    lines = list(vim.buffers[bufnr])
     text = "\n".join(lines)
     regions = []
 
-    # Map a character offset in `text` to (0-based line, 0-based col).
     offsets = []
     pos = 0
-    for i, line in enumerate(lines):
+    for line in lines:
         offsets.append(pos)
         pos += len(line) + 1
 
     def at(offset):
-        # Last offset that is <= the target.
         lo, hi = 0, len(offsets) - 1
         while lo < hi:
             mid = (lo + hi + 1) // 2
@@ -85,7 +83,6 @@ def _scan(bufnr):
         body = match.group(1) if match.group(1) is not None else match.group(2)
         sl, sc = at(match.start())
         el, ec = at(match.end())
-        # Inline is only valid on one line.
         if sl != el:
             continue
         regions.append({
@@ -95,8 +92,6 @@ def _scan(bufnr):
             "tex": body,
         })
 
-    # Case 3: a line of only inline TeX where any render is multi-line
-    # becomes one block for that line.
     by_line = {}
     for region in regions:
         if region["kind"] == "inline":
@@ -129,7 +124,10 @@ def _scan(bufnr):
     for region in merged:
         if "arts" not in region:
             region["arts"] = _render(region["tex"])
-        region["id"] = f"{region['start'][0]}:{region['start'][1]}:{region['end'][0]}:{region['end'][1]}"
+        region["id"] = (
+            f"{region['start'][0]}:{region['start'][1]}:"
+            f"{region['end'][0]}:{region['end'][1]}"
+        )
     return merged
 
 
@@ -140,7 +138,6 @@ def _apply(bufnr, region):
     lnum = region["start"][0] + 1
     prop_ids = []
     if region["kind"] == "inline" and len(arts) == 1:
-        # In-place: virtual text at the start column shifts the line.
         prop_id = _fn("prop_add")(lnum, region["start"][1] + 1, {
             "type": "TeXicodeRender",
             "text": arts[0],
@@ -148,7 +145,6 @@ def _apply(bufnr, region):
         })
         prop_ids.append(int(prop_id))
     else:
-        # Block or multi-line: stack each art line below the source.
         for row in arts:
             prop_id = _fn("prop_add")(lnum, 0, {
                 "type": "TeXicodeRender",
@@ -158,6 +154,15 @@ def _apply(bufnr, region):
             })
             prop_ids.append(int(prop_id))
     return prop_ids
+
+
+def _clear_type(bufnr):
+    """Remove every TeXicode overlay, even ones whose id we lost."""
+    _fn("prop_remove")({
+        "type": "TeXicodeRender",
+        "bufnr": bufnr,
+        "all": 1,
+    })
 
 
 def _clear_region(bufnr, region):
@@ -170,32 +175,32 @@ def _clear_region(bufnr, region):
     region["prop_ids"] = []
 
 
+def _regions_on_line(state, lnum):
+    return [
+        region for region in state["regions"].values()
+        if region["start"][0] <= lnum <= region["end"][0]
+    ]
+
+
 def _clear_all(bufnr, state):
-    for region in state["regions"].values():
-        _clear_region(bufnr, region)
+    _clear_type(bufnr)
     state["regions"] = {}
-    state["revealed"] = None
+    state["revealed_line"] = None
 
 
 def _show_all(bufnr, state):
+    _clear_type(bufnr)
+    state["regions"] = {}
     for region in _scan(bufnr):
         region["prop_ids"] = _apply(bufnr, region)
         state["regions"][region["id"]] = region
-
-
-def _region_at(state, lnum):
-    """0-based line. A block matches any of its lines."""
-    for region in state["regions"].values():
-        if region["start"][0] <= lnum <= region["end"][0]:
-            return region
-    return None
 
 
 def _setup_autocmds(bufnr):
     vim.command("augroup texicode")
     vim.command("autocmd!")
     vim.command(
-        f"autocmd CursorMoved,CursorMovedI,TextChanged,TextChangedI "
+        f"autocmd CursorMoved,CursorMovedI "
         f"<buffer={bufnr}> python3 texicode_vim.on_cursor()"
     )
     vim.command("augroup END")
@@ -207,17 +212,27 @@ def _clear_autocmds():
     vim.command("augroup END")
 
 
+def _is_enabled(bufnr):
+    return int(vim.eval(f'getbufvar({bufnr}, "texicode_on", 0)')) == 1
+
+
+def _set_enabled(bufnr, on):
+    vim.command(f'call setbufvar({bufnr}, "texicode_on", {1 if on else 0})')
+
+
 def toggle():
     bufnr = int(vim.eval('bufnr("%")'))
     state = _buf_state(bufnr)
-    if state["enabled"]:
+    if _is_enabled(bufnr):
         _clear_all(bufnr, state)
         _clear_autocmds()
+        _set_enabled(bufnr, False)
         state["enabled"] = False
         print("TeXicode: off")
         return
     _show_all(bufnr, state)
     _setup_autocmds(bufnr)
+    _set_enabled(bufnr, True)
     state["enabled"] = True
     print(f"TeXicode: on ({len(state['regions'])} regions)")
 
@@ -225,29 +240,29 @@ def toggle():
 def on_cursor():
     bufnr = int(vim.eval('bufnr("%")'))
     state = _buf_state(bufnr)
-    if not state["enabled"]:
+    if not _is_enabled(bufnr):
         return
     lnum = int(vim.eval('line(".")')) - 1
-    current = _region_at(state, lnum)
-    revealed = state["regions"].get(state["revealed"])
-
-    if revealed is current:
+    if state.get("revealed_line") == lnum:
         return
 
-    # Left a region: re-scan that area and show it again.
-    if revealed is not None:
-        _clear_region(bufnr, revealed)
-        state["regions"].pop(revealed["id"], None)
+    # Left a line: drop its regions and add exactly one fresh set.
+    left = state.get("revealed_line")
+    if left is not None:
+        for region in list(state["regions"].values()):
+            if region["start"][0] <= left <= region["end"][0]:
+                _clear_region(bufnr, region)
+                state["regions"].pop(region["id"], None)
         for region in _scan(bufnr):
-            # Keep regions that overlap the one we left.
-            if not (region["end"][0] < revealed["start"][0]
-                    or region["start"][0] > revealed["end"][0]):
+            if region["start"][0] <= left <= region["end"][0]:
                 region["prop_ids"] = _apply(bufnr, region)
                 state["regions"][region["id"]] = region
 
-    # Entered a region: hide its art so the source can be edited.
-    if current is not None:
-        _clear_region(bufnr, current)
-        state["revealed"] = current["id"]
+    # Entered a line that has art: hide every region on it.
+    here = _regions_on_line(state, lnum)
+    if here:
+        for region in here:
+            _clear_region(bufnr, region)
+        state["revealed_line"] = lnum
     else:
-        state["revealed"] = None
+        state["revealed_line"] = None

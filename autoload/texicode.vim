@@ -5,7 +5,8 @@ function! texicode#Toggle() abort
     echoerr 'TeXicode: +python3 is required'
     return
   endif
-  " pythonx/ is already on sys.path. Reload so a pulled file is the one that runs.
+  " Reload so a :PlugUpdate is picked up. Enabled state lives in a buffer
+  " variable, so reloading does not make toggle think it is off.
   python3 import importlib
   python3 import texicode_vim
   python3 importlib.reload(texicode_vim)
