@@ -1,94 +1,99 @@
 # pythonx/texicode_vim.py
-# Core logic for the TeXicode Vim plugin (classic Vim +python3)
+# Classic Vim +python3. Calls Vim functions directly so rendered text is
+# never interpolated into a Vim command string.
 
 import vim
-import re
 
 try:
     from texicode.pipeline import render_tex
 except ImportError:
     def render_tex(*args, **kwargs):
-        return "[TeXicode not installed - pipx install TeXicode]"
+        return "[TeXicode not installed]"
 
-# Buffer-local state: {bufnr: {region_id: {...}}}
+# {bufnr: {region_id: {"prop_id": int}}}
 _state = {}
 
+
+def _fn(name):
+    return vim.Function(name)
+
+
 def _get_buf_state(bufnr):
-    if bufnr not in _state:
-        _state[bufnr] = {}
-    return _state[bufnr]
+    return _state.setdefault(bufnr, {})
+
 
 def _find_math_region(line, col):
-    """Very simple region finder for $...$ or $$...$$ on the current line.
-    Returns (start_col, end_col, tex) or None. 0-based columns.
-    """
-    # Look for $$...$$ first
-    for m in re.finditer(r'\$\$(.+?)\$\$', line):
-        if m.start() <= col <= m.end():
-            return m.start(), m.end(), m.group(1)
-    # Then single $...$
-    for m in re.finditer(r'\$(.+?)\$', line):
-        if m.start() <= col <= m.end():
-            return m.start(), m.end(), m.group(1)
+    """$...$ or $$...$$ on this line that contains col. Columns are 0-based."""
+    import re
+    for pattern in (r"\$\$(.+?)\$\$", r"\$(.+?)\$"):
+        for match in re.finditer(pattern, line):
+            if match.start() <= col <= match.end():
+                return match.start(), match.end(), match.group(1)
     return None
+
+
+def _ensure_type():
+    # prop_type_get returns {} when the type does not exist.
+    if len(_fn("prop_type_get")("TeXicodeRender")) == 0:
+        _fn("prop_type_add")("TeXicodeRender", {
+            "highlight": "Comment",
+            "override": 1,
+        })
+
 
 def toggle():
     bufnr = int(vim.eval('bufnr("%")'))
-    lnum = int(vim.eval('line(".")')) - 1          # 0-based
-    col = int(vim.eval('col(".")')) - 1           # 0-based
+    lnum = int(vim.eval('line(".")')) - 1
+    col = int(vim.eval('col(".")')) - 1
     line = vim.current.buffer[lnum]
 
     region = _find_math_region(line, col)
     if not region:
-        vim.command('echo "TeXicode: no math region under cursor"')
+        print("TeXicode: no math region under cursor")
         return
 
     start, end, tex = region
     region_id = f"{lnum}:{start}:{end}"
     state = _get_buf_state(bufnr)
 
-    # Already rendered? Toggle off
     if region_id in state:
-        _remove_overlay(bufnr, region_id, state[region_id])
+        _remove_overlay(bufnr, state[region_id]["prop_id"])
         del state[region_id]
-        vim.command('echo "TeXicode: restored original"')
+        print("TeXicode: restored original")
         return
 
-    # Render
     try:
-        rendered = render_tex(tex, debug=False, color=False, context="raw",
-                              options={"fonts": "serif"})
-        # For the simple version we only support single-line renders for in-place
-        if "\n" in rendered:
-            rendered = rendered.split("\n")[0] + " …"
-    except Exception as e:
-        rendered = f"[render error: {e}]"
+        rendered = render_tex(
+            tex, False, False, "raw", {"fonts": "serif"})
+        # One virtual-text item is a single line; Vim turns controls into spaces.
+        rendered = rendered.split("\n", 1)[0]
+    except Exception as exc:
+        rendered = f"[render error: {exc}]"
 
-    _apply_overlay(bufnr, lnum, start, end, rendered, region_id)
-    state[region_id] = {
-        "lnum": lnum,
-        "start": start,
-        "end": end,
-        "rendered": rendered,
-    }
-    vim.command(f'echo "TeXicode: rendered ({len(rendered)} chars)"')
+    prop_id = _apply_overlay(bufnr, lnum, rendered)
+    state[region_id] = {"prop_id": prop_id}
+    print(f"TeXicode: rendered ({len(rendered)} chars)")
 
-def _apply_overlay(bufnr, lnum, start, end, rendered, region_id):
-    """Add rendered text as virtual text after the region using text properties.
-    Note: text_align requires the property to start at column 0.
+
+def _apply_overlay(bufnr, lnum, rendered):
+    """Show rendered text after the line.
+
+    text_align is only legal when the column is 0 (E1294). prop_add then
+    assigns its own negative id; a caller-supplied id is ignored.
     """
-    # Ensure property type exists
-    vim.command("if empty(prop_type_get('TeXicodeRender')) | call prop_type_add('TeXicodeRender', {'highlight': 'Comment', 'override': v:true}) | endif")
+    _ensure_type()
+    prop_id = _fn("prop_add")(lnum + 1, 0, {
+        "type": "TeXicodeRender",
+        "text": rendered,
+        "text_align": "after",
+        "bufnr": bufnr,
+    })
+    return int(prop_id)
 
-    prop_id = hash(region_id) & 0x7fffffff
-    escaped = rendered.replace('\\', '\\\\').replace('"', '\\"')
-    # Column must be 0 when using text_align
-    vim.command(
-        f'call prop_add({lnum + 1}, 0, '
-        f'{{"type": "TeXicodeRender", "id": {prop_id}, '
-        f'"text": " → {escaped}", "text_align": "after"}})'
-    )
 
-def _remove_overlay(bufnr, region_id, info):
-    prop_id = hash(region_id) & 0x7fffffff
-    vim.command(f'call prop_remove({{"id": {prop_id}, "bufnr": {bufnr}}})')
+def _remove_overlay(bufnr, prop_id):
+    _fn("prop_remove")({
+        "id": int(prop_id),
+        "bufnr": bufnr,
+        "all": 1,
+    })
