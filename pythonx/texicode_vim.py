@@ -158,6 +158,8 @@ def _apply(bufnr, region):
 
 def _clear_type(bufnr):
     """Remove every TeXicode overlay, even ones whose id we lost."""
+    if len(_fn("prop_type_get")("TeXicodeRender")) == 0:
+        return
     _fn("prop_remove")({
         "type": "TeXicodeRender",
         "bufnr": bufnr,
