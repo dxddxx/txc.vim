@@ -74,15 +74,17 @@ def toggle():
     vim.command(f'echo "TeXicode: rendered ({len(rendered)} chars)"')
 
 def _apply_overlay(bufnr, lnum, start, end, rendered, region_id):
-    """Add rendered text as virtual text after the region using text properties."""
-    # Ensure property type exists (single-line commands to avoid escaping issues)
+    """Add rendered text as virtual text after the region using text properties.
+    Note: text_align requires the property to start at column 0.
+    """
+    # Ensure property type exists
     vim.command("if empty(prop_type_get('TeXicodeRender')) | call prop_type_add('TeXicodeRender', {'highlight': 'Comment', 'override': v:true}) | endif")
 
     prop_id = hash(region_id) & 0x7fffffff
-    # Escape the rendered text for Vim
     escaped = rendered.replace('\\', '\\\\').replace('"', '\\"')
+    # Column must be 0 when using text_align
     vim.command(
-        f'call prop_add({lnum + 1}, {start + 1}, '
+        f'call prop_add({lnum + 1}, 0, '
         f'{{"type": "TeXicodeRender", "id": {prop_id}, '
         f'"text": " → {escaped}", "text_align": "after"}})'
     )
