@@ -7,7 +7,6 @@ endif
 let g:loaded_texicode = 1
 
 command! -nargs=0 TeXicodeToggle call texicode#Toggle()
-command! -nargs=0 TXC call texicode#Toggle()
 
 " Optional: user can add their own mapping later
 " nmap <leader>tr <Plug>(texicode-toggle)

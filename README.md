@@ -30,8 +30,6 @@ Place the cursor on a math region (`$...$` or `$$...$$`) and run:
 
 ```vim
 :TeXicodeToggle
-" or
-:TXC
 ```
 
 Running the command again on the same region removes the overlay.
