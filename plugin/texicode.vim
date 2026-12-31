@@ -1,5 +1,5 @@
-" TeXicode Vim plugin - simple toggle for classic Vim
-" Requires +python3 and the TeXicode Python package installed
+" TeXicode Vim plugin - classic Vim
+" Requires +python3. TeXicode is vendored.
 
 if exists('g:loaded_texicode')
   finish
