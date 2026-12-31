@@ -1,14 +1,13 @@
 # pythonx/texicode_vim.py
 # Classic Vim +python3. Calls Vim functions directly so rendered text is
 # never interpolated into a Vim command string.
+#
+# TeXicode is vendored in pythonx/texicode/ so the plugin does not depend on
+# the user's Python environment.
 
 import vim
 
-try:
-    from texicode.pipeline import render_tex
-except ImportError:
-    def render_tex(*args, **kwargs):
-        return "[TeXicode not installed]"
+from texicode.pipeline import render_tex
 
 # {bufnr: {region_id: {"prop_id": int}}}
 _state = {}

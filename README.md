@@ -5,7 +5,8 @@ Minimal toggle for rendering TeX math expressions as Unicode art using [TeXicode
 ## Requirements
 
 - Classic Vim with `+python3`
-- TeXicode Python package installed and importable (`pipx install TeXicode` or `pip install TeXicode`)
+
+TeXicode is vendored in the plugin. No separate install is needed.
 
 ## Installation
 
