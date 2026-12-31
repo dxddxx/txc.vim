@@ -9,11 +9,19 @@ Minimal toggle for rendering TeX math expressions as Unicode art using [TeXicode
 
 ## Installation
 
-Copy the `vim-texicode` directory into your Vim runtime path, or use a plugin manager:
+Use a plugin manager:
 
 ```vim
-" Example with vim-plug
-Plug 'yourname/vim-texicode'
+" vim-plug
+Plug 'dxddxx/txc.vim'
+```
+
+Then run `:PlugInstall`.
+
+Or clone manually:
+
+```bash
+git clone https://github.com/dxddxx/txc.vim.git ~/.vim/pack/plugins/start/txc.vim
 ```
 
 ## Usage
